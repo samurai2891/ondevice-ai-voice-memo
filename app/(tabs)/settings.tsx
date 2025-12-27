@@ -1,3 +1,4 @@
+import { useState, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -6,6 +7,8 @@ import {
   Switch,
   StyleSheet,
   Platform,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -14,13 +17,87 @@ import { ScreenContainer } from "@/components/screen-container";
 import { useMemoStore } from "@/lib/memo-store";
 import { useColors } from "@/hooks/use-colors";
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { AVAILABLE_MODELS } from "@/lib/ai-service";
+import {
+  WHISPER_MODELS,
+  LLAMA_MODELS,
+  downloadWhisperModel,
+  downloadLlamaModel,
+  checkWhisperModelExists,
+  checkLlamaModelExists,
+  deleteWhisperModel,
+  deleteLlamaModel,
+  initializeWhisper,
+  initializeLlama,
+  getAIServiceState,
+} from "@/lib/ai-service";
+
+interface ModelDownloadState {
+  [key: string]: {
+    downloaded: boolean;
+    downloading: boolean;
+    progress: number;
+    initialized: boolean;
+  };
+}
 
 export default function SettingsScreen() {
   const colors = useColors();
   const router = useRouter();
   const { state, updateSettings } = useMemoStore();
   const { settings } = state;
+
+  const [modelStates, setModelStates] = useState<ModelDownloadState>({});
+  const [isLoading, setIsLoading] = useState(true);
+
+  // モデルの状態を確認
+  const checkModelStates = useCallback(async () => {
+    setIsLoading(true);
+    const states: ModelDownloadState = {};
+
+    // Whisperモデルの状態を確認
+    for (const model of WHISPER_MODELS) {
+      const exists = await checkWhisperModelExists(model.id);
+      states[`whisper-${model.id}`] = {
+        downloaded: exists,
+        downloading: false,
+        progress: 0,
+        initialized: false,
+      };
+    }
+
+    // LLMモデルの状態を確認
+    for (const model of LLAMA_MODELS) {
+      const exists = await checkLlamaModelExists(model.id);
+      states[`llama-${model.id}`] = {
+        downloaded: exists.model,
+        downloading: false,
+        progress: 0,
+        initialized: false,
+      };
+    }
+
+    // 初期化状態を確認
+    const aiState = getAIServiceState();
+    if (aiState.currentWhisperModel) {
+      const key = `whisper-${aiState.currentWhisperModel}`;
+      if (states[key]) {
+        states[key].initialized = true;
+      }
+    }
+    if (aiState.currentLlamaModel) {
+      const key = `llama-${aiState.currentLlamaModel}`;
+      if (states[key]) {
+        states[key].initialized = true;
+      }
+    }
+
+    setModelStates(states);
+    setIsLoading(false);
+  }, []);
+
+  useEffect(() => {
+    checkModelStates();
+  }, [checkModelStates]);
 
   const handleToggle = (key: keyof typeof settings, value: boolean) => {
     if (Platform.OS !== "web") {
@@ -32,11 +109,279 @@ export default function SettingsScreen() {
   const formatBytes = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes < 1024 * 1024 * 1024)
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
   };
 
-  const totalModelSize = AVAILABLE_MODELS.reduce((acc, model) => acc + model.size, 0);
+  // Whisperモデルのダウンロード
+  const handleDownloadWhisper = async (modelId: string) => {
+    const model = WHISPER_MODELS.find((m) => m.id === modelId);
+    if (!model) return;
+
+    const key = `whisper-${modelId}`;
+    setModelStates((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], downloading: true, progress: 0 },
+    }));
+
+    try {
+      await downloadWhisperModel(model, (progress) => {
+        setModelStates((prev) => ({
+          ...prev,
+          [key]: { ...prev[key], progress },
+        }));
+      });
+
+      setModelStates((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], downloaded: true, downloading: false },
+      }));
+
+      if (Platform.OS !== "web") {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    } catch (error) {
+      console.error("Download error:", error);
+      setModelStates((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], downloading: false },
+      }));
+
+      Alert.alert("エラー", "モデルのダウンロードに失敗しました。");
+    }
+  };
+
+  // LLMモデルのダウンロード
+  const handleDownloadLlama = async (modelId: string) => {
+    const model = LLAMA_MODELS.find((m) => m.id === modelId);
+    if (!model) return;
+
+    const key = `llama-${modelId}`;
+    setModelStates((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], downloading: true, progress: 0 },
+    }));
+
+    try {
+      await downloadLlamaModel(model, (progress, type) => {
+        setModelStates((prev) => ({
+          ...prev,
+          [key]: { ...prev[key], progress },
+        }));
+      });
+
+      setModelStates((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], downloaded: true, downloading: false },
+      }));
+
+      if (Platform.OS !== "web") {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    } catch (error) {
+      console.error("Download error:", error);
+      setModelStates((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], downloading: false },
+      }));
+
+      Alert.alert("エラー", "モデルのダウンロードに失敗しました。");
+    }
+  };
+
+  // モデルの初期化
+  const handleInitializeWhisper = async (modelId: string) => {
+    const key = `whisper-${modelId}`;
+    try {
+      const success = await initializeWhisper(modelId);
+      if (success) {
+        // 他のWhisperモデルの初期化状態をリセット
+        setModelStates((prev) => {
+          const newStates = { ...prev };
+          Object.keys(newStates).forEach((k) => {
+            if (k.startsWith("whisper-")) {
+              newStates[k] = { ...newStates[k], initialized: false };
+            }
+          });
+          newStates[key] = { ...newStates[key], initialized: true };
+          return newStates;
+        });
+
+        if (Platform.OS !== "web") {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+      } else {
+        Alert.alert("エラー", "モデルの初期化に失敗しました。");
+      }
+    } catch (error) {
+      console.error("Initialize error:", error);
+      Alert.alert("エラー", "モデルの初期化に失敗しました。");
+    }
+  };
+
+  const handleInitializeLlama = async (modelId: string) => {
+    const key = `llama-${modelId}`;
+    const model = LLAMA_MODELS.find((m) => m.id === modelId);
+    const withMultimodal = model?.capabilities.includes("vision") || false;
+
+    try {
+      const success = await initializeLlama(modelId, withMultimodal);
+      if (success) {
+        // 他のLLMモデルの初期化状態をリセット
+        setModelStates((prev) => {
+          const newStates = { ...prev };
+          Object.keys(newStates).forEach((k) => {
+            if (k.startsWith("llama-")) {
+              newStates[k] = { ...newStates[k], initialized: false };
+            }
+          });
+          newStates[key] = { ...newStates[key], initialized: true };
+          return newStates;
+        });
+
+        if (Platform.OS !== "web") {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+      } else {
+        Alert.alert("エラー", "モデルの初期化に失敗しました。");
+      }
+    } catch (error) {
+      console.error("Initialize error:", error);
+      Alert.alert("エラー", "モデルの初期化に失敗しました。");
+    }
+  };
+
+  // モデルの削除
+  const handleDeleteWhisper = async (modelId: string) => {
+    Alert.alert(
+      "モデルを削除",
+      "このモデルを削除しますか？再度使用するにはダウンロードが必要です。",
+      [
+        { text: "キャンセル", style: "cancel" },
+        {
+          text: "削除",
+          style: "destructive",
+          onPress: async () => {
+            const key = `whisper-${modelId}`;
+            await deleteWhisperModel(modelId);
+            setModelStates((prev) => ({
+              ...prev,
+              [key]: { downloaded: false, downloading: false, progress: 0, initialized: false },
+            }));
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeleteLlama = async (modelId: string) => {
+    Alert.alert(
+      "モデルを削除",
+      "このモデルを削除しますか？再度使用するにはダウンロードが必要です。",
+      [
+        { text: "キャンセル", style: "cancel" },
+        {
+          text: "削除",
+          style: "destructive",
+          onPress: async () => {
+            const key = `llama-${modelId}`;
+            await deleteLlamaModel(modelId);
+            setModelStates((prev) => ({
+              ...prev,
+              [key]: { downloaded: false, downloading: false, progress: 0, initialized: false },
+            }));
+          },
+        },
+      ]
+    );
+  };
+
+  const renderModelStatus = (
+    key: string,
+    onDownload: () => void,
+    onInitialize: () => void,
+    onDelete: () => void
+  ) => {
+    const state = modelStates[key];
+    if (!state) return null;
+
+    if (state.downloading) {
+      return (
+        <View style={styles.modelStatusContainer}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.progressText, { color: colors.primary }]}>
+            {Math.round(state.progress * 100)}%
+          </Text>
+        </View>
+      );
+    }
+
+    if (state.initialized) {
+      return (
+        <Pressable
+          onPress={onDelete}
+          style={({ pressed }) => [
+            styles.modelStatus,
+            { backgroundColor: colors.success + "20", opacity: pressed ? 0.7 : 1 },
+          ]}
+        >
+          <Text style={[styles.modelStatusText, { color: colors.success }]}>
+            使用中
+          </Text>
+        </Pressable>
+      );
+    }
+
+    if (state.downloaded) {
+      return (
+        <View style={styles.modelButtonGroup}>
+          <Pressable
+            onPress={onInitialize}
+            style={({ pressed }) => [
+              styles.modelButton,
+              { backgroundColor: colors.primary, opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Text style={styles.modelButtonText}>有効化</Text>
+          </Pressable>
+          <Pressable
+            onPress={onDelete}
+            style={({ pressed }) => [
+              styles.modelButton,
+              { backgroundColor: colors.error + "20", opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Text style={[styles.modelButtonText, { color: colors.error }]}>削除</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
+    return (
+      <Pressable
+        onPress={onDownload}
+        style={({ pressed }) => [
+          styles.modelStatus,
+          { backgroundColor: colors.primary + "20", opacity: pressed ? 0.7 : 1 },
+        ]}
+      >
+        <Text style={[styles.modelStatusText, { color: colors.primary }]}>
+          ダウンロード
+        </Text>
+      </Pressable>
+    );
+  };
+
+  if (isLoading) {
+    return (
+      <ScreenContainer>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      </ScreenContainer>
+    );
+  }
 
   return (
     <ScreenContainer>
@@ -90,25 +435,14 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* モデル管理セクション */}
+        {/* Whisperモデルセクション */}
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: colors.muted }]}>
-            AIモデル
+            音声認識モデル (Whisper)
           </Text>
 
           <View style={[styles.card, { backgroundColor: colors.surface }]}>
-            <View style={styles.storageInfo}>
-              <Text style={[styles.storageLabel, { color: colors.foreground }]}>
-                必要なストレージ
-              </Text>
-              <Text style={[styles.storageValue, { color: colors.primary }]}>
-                {formatBytes(totalModelSize)}
-              </Text>
-            </View>
-
-            <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-            {AVAILABLE_MODELS.map((model, index) => (
+            {WHISPER_MODELS.map((model, index) => (
               <View key={model.id}>
                 {index > 0 && (
                   <View style={[styles.divider, { backgroundColor: colors.border }]} />
@@ -122,29 +456,63 @@ export default function SettingsScreen() {
                       {model.description}
                     </Text>
                     <Text style={[styles.modelSize, { color: colors.muted }]}>
-                      {formatBytes(model.size)}
+                      {model.size}
                     </Text>
                   </View>
-                  <View
-                    style={[
-                      styles.modelStatus,
-                      { backgroundColor: colors.warning + "20" },
-                    ]}
-                  >
-                    <Text style={[styles.modelStatusText, { color: colors.warning }]}>
-                      未DL
-                    </Text>
-                  </View>
+                  {renderModelStatus(
+                    `whisper-${model.id}`,
+                    () => handleDownloadWhisper(model.id),
+                    () => handleInitializeWhisper(model.id),
+                    () => handleDeleteWhisper(model.id)
+                  )}
                 </View>
               </View>
             ))}
+          </View>
+        </View>
 
-            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        {/* LLMモデルセクション */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.muted }]}>
+            LLM/VLMモデル
+          </Text>
 
-            <Text style={[styles.modelNote, { color: colors.muted }]}>
-              ※ 実際のアプリでは、各モデルをダウンロードして使用します。
-              すべての処理はオンデバイスで完結し、データが外部に送信されることはありません。
-            </Text>
+          <View style={[styles.card, { backgroundColor: colors.surface }]}>
+            {LLAMA_MODELS.map((model, index) => (
+              <View key={model.id}>
+                {index > 0 && (
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                )}
+                <View style={styles.modelRow}>
+                  <View style={styles.modelInfo}>
+                    <View style={styles.modelNameRow}>
+                      <Text style={[styles.modelName, { color: colors.foreground }]}>
+                        {model.name}
+                      </Text>
+                      {model.capabilities.includes("vision") && (
+                        <View style={[styles.badge, { backgroundColor: colors.primary + "20" }]}>
+                          <Text style={[styles.badgeText, { color: colors.primary }]}>
+                            Vision
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={[styles.modelDescription, { color: colors.muted }]}>
+                      {model.description}
+                    </Text>
+                    <Text style={[styles.modelSize, { color: colors.muted }]}>
+                      {model.size}
+                    </Text>
+                  </View>
+                  {renderModelStatus(
+                    `llama-${model.id}`,
+                    () => handleDownloadLlama(model.id),
+                    () => handleInitializeLlama(model.id),
+                    () => handleDeleteLlama(model.id)
+                  )}
+                </View>
+              </View>
+            ))}
           </View>
         </View>
 
@@ -207,10 +575,10 @@ export default function SettingsScreen() {
 
             <View style={styles.infoRow}>
               <Text style={[styles.infoLabel, { color: colors.foreground }]}>
-                プラン
+                AIエンジン
               </Text>
-              <Text style={[styles.infoValue, { color: colors.primary }]}>
-                無料プラン
+              <Text style={[styles.infoValue, { color: colors.muted }]}>
+                whisper.rn + llama.rn
               </Text>
             </View>
 
@@ -251,6 +619,11 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: 32,
   },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
   section: {
     marginBottom: 24,
   },
@@ -288,20 +661,6 @@ const styles = StyleSheet.create({
     height: 1,
     marginLeft: 16,
   },
-  storageInfo: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  storageLabel: {
-    fontSize: 16,
-  },
-  storageValue: {
-    fontSize: 16,
-    fontWeight: "600",
-  },
   modelRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -312,6 +671,11 @@ const styles = StyleSheet.create({
   modelInfo: {
     flex: 1,
     marginRight: 12,
+  },
+  modelNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   modelName: {
     fontSize: 15,
@@ -326,19 +690,45 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   modelStatus: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 12,
   },
   modelStatusText: {
     fontSize: 12,
     fontWeight: "500",
   },
-  modelNote: {
+  modelStatusContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  progressText: {
     fontSize: 12,
-    lineHeight: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    fontWeight: "500",
+  },
+  modelButtonGroup: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  modelButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  modelButtonText: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#FFFFFF",
+  },
+  badge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  badgeText: {
+    fontSize: 10,
+    fontWeight: "600",
   },
   infoRow: {
     flexDirection: "row",

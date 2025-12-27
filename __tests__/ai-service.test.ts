@@ -1,10 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import {
   streamAIResponse,
   transcribeAudio,
   generateSummary,
   analyzeImage,
-  AVAILABLE_MODELS,
+  WHISPER_MODELS,
+  LLAMA_MODELS,
 } from "../lib/ai-service";
 import { ChatMessage } from "../lib/types";
 
@@ -65,7 +66,8 @@ describe("AI Service", () => {
       const transcript = await transcribeAudio("file://test.m4a");
       
       expect(transcript.length).toBeGreaterThan(0);
-      expect(transcript).toContain("WhisperKit");
+      // モック実装のテキストを確認
+      expect(transcript).toContain("whisper");
     });
   });
 
@@ -90,28 +92,43 @@ describe("AI Service", () => {
     });
   });
 
-  describe("AVAILABLE_MODELS", () => {
-    it("should have required models", () => {
-      expect(AVAILABLE_MODELS.length).toBe(3);
+  describe("WHISPER_MODELS", () => {
+    it("should have whisper models defined", () => {
+      expect(WHISPER_MODELS.length).toBeGreaterThan(0);
       
-      const whisperModel = AVAILABLE_MODELS.find((m) => m.type === "whisper");
-      expect(whisperModel).toBeDefined();
-      expect(whisperModel?.name).toContain("Whisper");
-
-      const vlmModel = AVAILABLE_MODELS.find((m) => m.type === "vlm");
-      expect(vlmModel).toBeDefined();
-      expect(vlmModel?.name).toContain("Qwen");
-
-      const embeddingModel = AVAILABLE_MODELS.find((m) => m.type === "embedding");
-      expect(embeddingModel).toBeDefined();
-      expect(embeddingModel?.name).toContain("Ruri");
+      const tinyModel = WHISPER_MODELS.find((m) => m.id === "tiny");
+      expect(tinyModel).toBeDefined();
+      expect(tinyModel?.name).toContain("Whisper");
     });
 
-    it("should have valid model sizes", () => {
-      for (const model of AVAILABLE_MODELS) {
-        expect(model.size).toBeGreaterThan(0);
-        expect(model.version).toBeDefined();
+    it("should have valid model URLs", () => {
+      for (const model of WHISPER_MODELS) {
+        expect(model.url).toContain("huggingface");
+        expect(model.size).toBeDefined();
       }
+    });
+  });
+
+  describe("LLAMA_MODELS", () => {
+    it("should have llama models defined", () => {
+      expect(LLAMA_MODELS.length).toBeGreaterThan(0);
+      
+      const qwenModel = LLAMA_MODELS.find((m) => m.id.includes("qwen"));
+      expect(qwenModel).toBeDefined();
+    });
+
+    it("should have valid model capabilities", () => {
+      for (const model of LLAMA_MODELS) {
+        expect(model.capabilities).toBeDefined();
+        expect(model.capabilities.length).toBeGreaterThan(0);
+        expect(model.capabilities).toContain("text");
+      }
+    });
+
+    it("should have vision model with mmproj", () => {
+      const visionModel = LLAMA_MODELS.find((m) => m.capabilities.includes("vision"));
+      expect(visionModel).toBeDefined();
+      expect(visionModel?.mmprojUrl).toBeDefined();
     });
   });
 });
