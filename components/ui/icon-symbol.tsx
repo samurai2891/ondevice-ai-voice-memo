@@ -10,20 +10,36 @@ type IconSymbolName = keyof typeof MAPPING;
 
 /**
  * Add your SF Symbols to Material Icons mappings here.
- * - see Material Icons in the [Icons Directory](https://icons.expo.fyi).
- * - see SF Symbols in the [SF Symbols](https://developer.apple.com/sf-symbols/) app.
  */
 const MAPPING = {
   "house.fill": "home",
   "paperplane.fill": "send",
   "chevron.left.forwardslash.chevron.right": "code",
   "chevron.right": "chevron-right",
+  "mic.fill": "mic",
+  "waveform": "graphic-eq",
+  "message.fill": "chat",
+  "gearshape.fill": "settings",
+  "play.fill": "play-arrow",
+  "pause.fill": "pause",
+  "stop.fill": "stop",
+  "photo.fill": "photo",
+  "camera.fill": "camera-alt",
+  "trash.fill": "delete",
+  "square.and.arrow.up": "share",
+  "magnifyingglass": "search",
+  "xmark": "close",
+  "plus": "add",
+  "checkmark": "check",
+  "arrow.left": "arrow-back",
+  "folder.fill": "folder",
+  "doc.text.fill": "description",
+  "brain": "psychology",
+  "sparkles": "auto-awesome",
 } as IconMapping;
 
 /**
  * An icon component that uses native SF Symbols on iOS, and Material Icons on Android and web.
- * This ensures a consistent look across platforms, and optimal resource usage.
- * Icon `name`s are based on SF Symbols and require manual mapping to Material Icons.
  */
 export function IconSymbol({
   name,
